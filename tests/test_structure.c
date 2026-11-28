@@ -57,6 +57,32 @@ static void test_spsc_init_empty(void) {
   TEST_ASSERT(spsc_space(&_spsc) >= 15u); /* capacity-1 for a ring buffer */
 }
 
+/* A queue holds the same number of items wherever its buffer sits. spsc_init
+ * used to move the buffer up to the next multiple of the element size and drop
+ * a slot when it had to, so the depth followed the buffer's address (and
+ * changed from run to run under address-space randomisation). The element is
+ * 30 bytes, not a power of two, as the RC frame is. For every shift of the
+ * buffer the usable depth is the capacity less the one slot a ring keeps
+ * empty. */
+static void test_spsc_depth_independent_of_placement(void) {
+  enum { ELEM = 30, CAP = 6, MAX_SHIFT = 64 };
+  static uint8_t raw[CAP * ELEM + MAX_SHIFT];
+  uint8_t item[ELEM] = {0};
+  unsigned wrong = 0;
+  full_reset();
+  for (unsigned shift = 0; shift < MAX_SHIFT; ++shift) {
+    spsc_fifo_t f;
+    unsigned n = 0;
+    spsc_init(&f, raw + shift, CAP, ELEM);
+    spsc_set_policy(&f, SPSC_POLICY_DROP);
+    while (spsc_write(&f, item, 1) == 1)
+      ++n;
+    if (n != CAP - 1u)
+      ++wrong;
+  }
+  TEST_ASSERT_EQ(wrong, 0u);
+}
+
 static void test_spsc_write_read_single(void) {
   spsc_setup();
   uint32_t in = 0xDEADBEEFu, out = 0;
@@ -471,6 +497,7 @@ static void test_handoff_without_drain_desyncs(void) {
 static const test_case_t structure_cases[] = {
     /* SPSC */
     TEST_CASE(test_spsc_init_empty),
+    TEST_CASE(test_spsc_depth_independent_of_placement),
     TEST_CASE(test_spsc_write_read_single),
     TEST_CASE(test_spsc_write_read_multi),
     TEST_CASE(test_spsc_full_drop_policy),

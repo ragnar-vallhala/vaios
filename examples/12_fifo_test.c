@@ -38,9 +38,8 @@ void test_spsc(void) {
 
   /* 2. Overwrite Policy */
   spsc_reset(&spsc);
-  /* Fill perfectly (16 slots original - 1 alignment - 1 empty = 14 elements max
-   * if shifted) Wait, spsc_init with 16 elements gives f->capacity = 16 (if
-   * aligned). Space is 15.
+  /* Fill perfectly: spsc_init keeps the capacity of 16 as given, and a ring
+   * keeps one slot empty, so 15 elements fit.
    */
   for (uint32_t i = 1; i <= 15; i++) {
     spsc_write(&spsc, &i, 1);
