@@ -23,26 +23,11 @@ static int _spsc_descriptor_sane(const spsc_fifo_t *f) {
 
 void spsc_init(spsc_fifo_t *f, void *buffer, size_t capacity,
                size_t elem_size) {
-  uintptr_t addr = (uintptr_t)buffer;
-  uintptr_t aligned_addr;
-
-  /* Use power-of-2 optimization if applicable, otherwise fallback to generic */
-  if (elem_size > 0 && (elem_size & (elem_size - 1)) == 0) {
-    aligned_addr = (addr + (elem_size - 1)) & ~(elem_size - 1);
-  } else {
-    aligned_addr = (addr + elem_size - 1) / elem_size * elem_size;
-  }
-
-  size_t offset = aligned_addr - addr;
-
-  if (offset > 0 && capacity > 0) {
-    f->buffer = (void *)aligned_addr;
-    f->capacity = capacity - 1;
-  } else {
-    f->buffer = buffer;
-    f->capacity = capacity;
-  }
-
+  /* Use the buffer and capacity exactly as given. Moving the buffer up to a
+   * multiple of the element size and dropping a slot made a queue's depth
+   * depend on where the linker or loader put the buffer. */
+  f->buffer = buffer;
+  f->capacity = capacity;
   f->elem_size = elem_size;
   f->head = 0;
   f->tail = 0;
