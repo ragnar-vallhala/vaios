@@ -87,10 +87,14 @@ jobs:
       # subdirectory, merges its own Kconfig, and links its own executable with
       # the board's linker script, as a nav app does. Configure and link only; it
       # never runs. Covers VAIOS_APP_KCONFIG (empty, relative, absolute, a
-      # directory, a missing file); the code before the fix failed it with an
-      # EISDIR.
+      # directory, a missing file) and __vaios_vector_base reaching an image whose
+      # script is not vaios's; the code before the fixes failed it with an EISDIR
+      # and an undefined reference.
       - name: Build the consumer app
         run: bash tests/consumer_app_test.sh "$PWD"
+
+      - name: Vector table address at the linker
+        run: sh tests/vector_base_link_test.sh "$PWD"
 
   sitl:
     name: On-target (Renode) tests

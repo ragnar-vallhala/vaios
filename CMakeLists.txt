@@ -567,6 +567,16 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_ASM_FLAGS "${PORT_ARCH_FLAGS} ${FPU_FLAGS}")
 set(CMAKE_C_FLAGS "${PORT_ARCH_FLAGS} ${FPU_FLAGS} -Wall -O2 -g -std=c11")
 
+# The linker fragment that defines __vaios_vector_base (where this image's vector
+# table landed). Published for a consumer that links its own executable with its
+# own script: docs/consumer-interface.md, "Vector table address".
+if(NOT PORT_IS_HOSTED AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/portable/${VAIOS_PORT}/vector_base.ld")
+  set(VAIOS_VECTOR_BASE_LD "${CMAKE_CURRENT_SOURCE_DIR}/portable/${VAIOS_PORT}/vector_base.ld"
+      CACHE INTERNAL "vaios linker fragment defining __vaios_vector_base")
+endif()
+option(VAIOS_LINK_VECTOR_BASE
+       "Add the vector-base fragment to the link of whoever links the vaios target" ON)
+
 # A bare-metal port links against a board linker script with newlib specs; the
 # host port links a normal native executable against the system libc.
 if(PORT_IS_HOSTED)
@@ -587,7 +597,7 @@ else()
   set(CMAKE_EXE_LINKER_FLAGS "-T ${NAVHAL_DIR}/src/board/${BOARD}/linker.ld -L ${NAVHAL_DIR}/src/arch/${VAIOS_PORT}/link -nostdlib ${FPU_FLAGS} --specs=nosys.specs --specs=nano.specs")
   # Names where this image's vector table landed (__vaios_vector_base), so VTOR
   # follows the link address: flat at 0x08000000 or a bootloader slot image.
-  string(APPEND CMAKE_EXE_LINKER_FLAGS " -T ${CMAKE_CURRENT_SOURCE_DIR}/portable/${VAIOS_PORT}/vector_base.ld")
+  string(APPEND CMAKE_EXE_LINKER_FLAGS " -T ${VAIOS_VECTOR_BASE_LD}")
 endif()
 
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/include  ${CMAKE_CURRENT_SOURCE_DIR}/portable/${VAIOS_PORT})
@@ -750,6 +760,19 @@ endif()
 
 add_subdirectory(portable) # implementations for specific architectures (context switching, interrupt handling)
 add_subdirectory(kernel) # The heart of your RTOS (scheduling, tasks, synchronization, etc.) — totally architecture independent
+
+# A consumer links its own executable, so vaios's CMAKE_EXE_LINKER_FLAGS never
+# reach it and __vaios_vector_base, which port_hw.c reads when it arms the NULL
+# guard, would be missing from the image. Linking the vaios target adds the
+# fragment to the consumer's link. Only a build embedded by a parent project
+# (vaios's own executables already carry it in CMAKE_EXE_LINKER_FLAGS: ld
+# refuses the same script twice) and only where the symbol is read. A consumer
+# whose script defines the symbol itself is unaffected (the fragment PROVIDEs it)
+# and may turn this off with -DVAIOS_LINK_VECTOR_BASE=OFF.
+if(has_parent AND VAIOS_LINK_VECTOR_BASE AND VAIOS_VECTOR_BASE_LD
+   AND NAVHAL AND CONFIG_VAIOS_MPU_NULL_GUARD)
+  target_link_options(vaios INTERFACE "SHELL:-T \"${VAIOS_VECTOR_BASE_LD}\"")
+endif()
 if(EXAMPLES)
 add_subdirectory(examples) # Small test apps showing how to use the RTOS
 endif()

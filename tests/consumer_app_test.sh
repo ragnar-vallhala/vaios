@@ -6,7 +6,9 @@
 #   - VAIOS_APP_KCONFIG: empty, relative, absolute and the two mistakes (a
 #     directory, a missing file; each must stop configure with a message naming
 #     the variable, not a kconfiglib EISDIR).
-#   - the app's own linker script (which defines __vaios_vector_base) links.
+#   - __vaios_vector_base reaches the image: from linking the vaios target; from
+#     the app's own linker script; and not at all (the link must still succeed,
+#     since the reference is weak, and vaios skips the NULL guard and says so).
 #
 #   usage: consumer_app_test.sh <vaios-root> [work-dir]     (exit 77 = skipped)
 set -u
@@ -63,7 +65,7 @@ b=$work/build
 isr_addr() { "$objdump" -h "$1" | awk '$2==".isr_vector"{print $4}'; }
 sym() { "$nm" "$1" | awk '$3=="__vaios_vector_base"{print $1}'; }
 
-for mode in own; do
+for mode in auto own none; do
   if ! configure "$b" -DAPP_LD=$mode; then
     bad "$mode: configure"; tail -5 "$b.log"; continue
   fi

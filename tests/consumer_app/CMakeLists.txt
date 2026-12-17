@@ -5,14 +5,21 @@
 #
 #   -DVAIOS_ROOT=<vaios checkout>   (required)
 #   -DVAIOS_APP_KCONFIG=<path>      (default: this directory's Kconfig)
-#   -DAPP_LD=own   the app's own app_vector_base.ld defines __vaios_vector_base
+#   -DAPP_LD=<auto|none|own>       how the image gets __vaios_vector_base
+#       auto      nothing: linking the vaios target adds the fragment
+#       none      -DVAIOS_LINK_VECTOR_BASE=OFF and no definition at all: the
+#                 symbol is undefined (weak), so vaios skips the NULL guard
+#       own       the app's own app_vector_base.ld defines it (fragment off)
 cmake_minimum_required(VERSION 3.20)
 
 set(VAIOS_ROOT "" CACHE PATH "vaios checkout")
 if(NOT VAIOS_ROOT)
   message(FATAL_ERROR "pass -DVAIOS_ROOT=<vaios checkout>")
 endif()
-set(APP_LD "own" CACHE STRING "own")
+set(APP_LD "auto" CACHE STRING "auto | none | own")
+if(NOT APP_LD STREQUAL "auto")
+  set(VAIOS_LINK_VECTOR_BASE OFF CACHE BOOL "" FORCE)
+endif()
 
 set(CMAKE_SYSTEM_NAME Generic)
 set(CMAKE_SYSTEM_PROCESSOR cortex-m4)
