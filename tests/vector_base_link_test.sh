@@ -2,7 +2,10 @@
 # Links a tiny ARM object with the REAL NavHAL board scripts (flat linker.ld and
 # the bootloader slot boot/app.ld) plus vaios's vector_base.ld, and checks that
 # __vaios_vector_base is where .isr_vector landed at each origin, that it equals
-# the flash origin, and that a misaligned table fails the link.
+# the flash origin, and that a misaligned table fails the link. Also the weak
+# reference port_hw.c makes to it: an image linked WITHOUT the fragment must
+# still link, with the reference resolving to 0 (which v_port_vector_base
+# refuses, so the NULL guard is skipped), and WITH it to the table address.
 #   usage: vector_base_link_test.sh <vaios-root>     (exit 77 = skipped)
 set -eu
 root=${1:?vaios root}
@@ -50,4 +53,45 @@ sed 's/0x08020200/0x08020100/' "$board/boot/app.ld" >"$tmp/bad.ld"
 if link "$tmp/bad.ld" "$tmp/bad.elf" 2>/dev/null; then
   echo "FAIL misaligned: link succeeded"; fail=1
 else echo "ok   misaligned: link refused"; fi
+
+# The reference as port_hw.c declares it, stored where its value can be read back
+# from the linked image: a relocation against the symbol, resolved by the linker.
+cat >"$tmp/w.c" <<'C'
+extern const char __vaios_vector_base[] __attribute__((weak));
+__attribute__((section(".vbtest"), used))
+const unsigned long g_vector_base_seen = (unsigned long)__vaios_vector_base;
+C
+"$gcc" -mcpu=cortex-m4 -mthumb -c "$tmp/w.c" -o "$tmp/w.o"
+objdump=${ARM_OBJDUMP:-arm-none-eabi-objdump}
+seen() { # <elf> -> the stored word as 8 hex digits (big-endian order)
+  "$objdump" -s -j .vbtest "$1" | awk '/^ [0-9a-f]+ /{print $2}' | head -1 |
+    sed 's/\(..\)\(..\)\(..\)\(..\)/\4\3\2\1/'
+}
+wlink() { # <out> [fragment]
+  out=$1; shift
+  "$gcc" -mcpu=cortex-m4 -mthumb -nostdlib -nostartfiles -Wl,--entry=reset \
+    -T "$board/linker.ld" -L "$navhal/src/arch/armv7e-m/link" "$@" \
+    "$tmp/t.o" "$tmp/w.o" -o "$out"
+}
+if wlink "$tmp/nofrag.elf"; then
+  got=$(seen "$tmp/nofrag.elf")
+  if [ "$got" = "00000000" ]; then echo "ok   no fragment: links, reference is 0x$got (guard skipped)"
+  else echo "FAIL no fragment: reference is 0x$got want 0x00000000"; fail=1; fi
+else echo "FAIL no fragment: link failed (the reference must be weak)"; fail=1; fi
+if wlink "$tmp/frag.elf" -T "$root/portable/armv7e-m/vector_base.ld"; then
+  got=$(seen "$tmp/frag.elf")
+  if [ "$got" = "08000000" ]; then echo "ok   fragment: reference is 0x$got"
+  else echo "FAIL fragment: reference is 0x$got want 0x08000000"; fail=1; fi
+else echo "FAIL fragment: link failed"; fail=1; fi
+# A strong (non-weak) reference is what a consumer used to hit: undefined at link.
+cat >"$tmp/s.c" <<'C'
+extern const char __vaios_vector_base[];
+const unsigned long g_strong = (unsigned long)__vaios_vector_base;
+C
+"$gcc" -mcpu=cortex-m4 -mthumb -c "$tmp/s.c" -o "$tmp/s.o"
+if "$gcc" -mcpu=cortex-m4 -mthumb -nostdlib -nostartfiles -Wl,--entry=reset \
+     -T "$board/linker.ld" -L "$navhal/src/arch/armv7e-m/link" \
+     "$tmp/t.o" "$tmp/s.o" -o "$tmp/strong.elf" 2>/dev/null; then
+  echo "FAIL control: a strong reference linked without the symbol"; fail=1
+else echo "ok   control: a strong reference without the symbol is a link error"; fi
 exit $fail

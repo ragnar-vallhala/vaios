@@ -131,9 +131,23 @@ one place (`menuconfig` shows all three trees):
 set(VAIOS_APP_KCONFIG "${CMAKE_SOURCE_DIR}/Kconfig" CACHE FILEPATH "")
 ```
 
-Set it before `add_subdirectory(vaios)`. Empty (the default) means no app tree;
-it works with `NAVHAL` on or off. The app Kconfig is sourced after NavHAL's, so
-its symbols may depend on vaios and NavHAL symbols.
+Set it before `add_subdirectory(vaios)`. Empty or unset (the default) means no
+app tree; it works with `NAVHAL` on or off. The app Kconfig is sourced after
+NavHAL's, so its symbols may depend on vaios and NavHAL symbols.
+
+* A relative path is taken against the top-level project's source directory. A
+  directory, or a file that is not there, stops configure with a message that
+  names `VAIOS_APP_KCONFIG`.
+* The same holds for the generator's environment variables `APP_KCONFIG` and
+  `NAVHAL_KCONFIG` when `tools/kconfig.py` is run by hand: empty is the same as
+  unset, a relative path is taken against the working directory, and a directory
+  or a missing file is a `FATAL` naming the variable.
+* A project that builds a Kconfig tree of its own (a nav firmware project sources
+  NavHAL's, each dependency's and the app's Kconfig into one merged file) sources
+  vaios's plain `Kconfig`. That file holds the vaios symbols only; it does not
+  read `NAVHAL_KCONFIG` or `APP_KCONFIG`, so nothing has to be exported for it.
+  `Kconfig.top` is vaios's own entry point (it sources `Kconfig`, then NavHAL's
+  and the app's through those variables); a consumer does not use it.
 
 * The app Kconfig must use `rsource` for its own includes. A plain `source`
   resolves against `$srctree`, which points at NavHAL when `NAVHAL=ON`.
@@ -145,6 +159,59 @@ its symbols may depend on vaios and NavHAL symbols.
 * Only the top app Kconfig is a configure dependency. Editing a file it
   `rsource`s does not re-run CMake by itself: touch the top Kconfig, or re-run
   `cmake`, after changing one.
+
+## Vector table address (`__vaios_vector_base`)
+
+With the MPU's NULL guard on (`VAIOS_MPU_NULL_GUARD`, the default under
+`VAIOS_MPU_ENABLE`), `v_port_mpu_init` points `SCB->VTOR` at the image's own
+`.isr_vector` before it arms the no-access region at address 0, so the vector
+fetches do not land in it. It learns where that table is from the linker symbol
+`__vaios_vector_base`, which is `ADDR(.isr_vector)`: `0x08000000` for a flat
+image, the slot origin for a bootloader slot image.
+
+**Linking the `vaios` target is enough.** It adds the fragment that defines the
+symbol, `portable/<port>/vector_base.ld`, to your link line, next to your board
+script. The fragment only adds the symbol and two `ASSERT`s (the table is 512-byte
+aligned and in flash), so a misplaced table fails the link rather than a vector
+fetch. It is only added when vaios is a subdirectory of your project, and not when
+`-DVAIOS_LINK_VECTOR_BASE=OFF` or the NULL guard is not configured. Do not also pass the same file to `-T` yourself: `ld` refuses a
+script twice.
+
+The fragment's path is `VAIOS_VECTOR_BASE_LD` (a CMake variable), for a consumer
+that links `libvaios.a` by path instead of through the target:
+
+```cmake
+target_link_options(app PRIVATE "SHELL:-T \"${VAIOS_VECTOR_BASE_LD}\"")
+```
+
+**An app with its own linker script** that does not want the fragment (it sets
+`-DVAIOS_LINK_VECTOR_BASE=OFF`, or links by path) defines the symbol itself,
+anywhere in a `SECTIONS` block or at file level:
+
+```ld
+__vaios_vector_base = ADDR(.isr_vector);
+ASSERT((__vaios_vector_base & 0x1FF) == 0,
+       "vector table is not 512-byte aligned, so VTOR cannot point at it")
+```
+
+The section must be the one that holds the vector table, and it must be 512-byte
+aligned (a power of two at least its size; the Cortex-M4 parts vaios supports
+need 512). `tests/consumer_app/app_vector_base.ld` is a working example.
+
+**If the symbol is not defined at all** the image still links: `port_hw.c`
+references it weakly, an undefined weak reference resolves to 0, and 0 is not a
+flash address, so vaios leaves `VTOR` as the startup code or the bootloader set
+it and does not arm the NULL guard. The rest of the MPU map is unchanged. This is
+not silent: once the console is up the boot log carries a warning,
+
+```
+[WARN] mpu: NULL guard skipped: vector table at 0x0 is not a usable VTOR address (undefined, misaligned or outside flash); VTOR left as the startup set it. See docs/consumer-interface.md, vector base
+```
+
+The address is shown, so a misaligned or out-of-flash table reads differently
+from an undefined one (0x0). The warning is printed once. It is deferred because
+`v_port_mpu_init` runs before the console is started (`v_init` calls
+`v_port_mpu_report` after it), so it is not logged from there.
 
 ## Version
 
@@ -175,6 +242,8 @@ will not. From 1.0, only a MAJOR bump may.
 * The `VAIOS_MODULE_*` macros, and that they reflect what was compiled.
 * That vaios's newlib retargeting beats libnosys (see above), and the
   `VAIOS_NEWLIB_RETARGET` switch.
+* `VAIOS_APP_KCONFIG`, `VAIOS_LINK_VECTOR_BASE` and `VAIOS_VECTOR_BASE_LD`, and
+  that vaios's plain `Kconfig` needs no environment variable to be loaded.
 
 Not promised: the individual Kconfig macros in `vaios_autoconf.h` (they follow
 `Kconfig`), the `portable/<port>/` header set beyond `port.h`, and anything

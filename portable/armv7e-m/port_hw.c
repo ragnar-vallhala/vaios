@@ -654,6 +654,20 @@ static inline hal_mpu_size_t v_mpu_size_enum(uint32_t bytes) {
 }
 
 #if VAIOS_MPU_STATIC_PROTECT
+#if VAIOS_MPU_NULL_GUARD
+/* Where the linker put the image's vector table (vector_base.ld). WEAK: an app
+ * that links with its own script and neither defines this nor takes vaios's
+ * fragment still links, and the symbol then reads 0. 0 is not a flash address,
+ * so v_port_vector_base() refuses it and the NULL guard is skipped (and
+ * reported) instead of VTOR being pointed at garbage. An undefined weak
+ * reference resolves to 0 in a non-PIC static link, which is every image here. */
+extern const char __vaios_vector_base[] __attribute__((weak));
+/* Set by v_mpu_static_protect when it could not use that address, read by
+ * v_port_mpu_report once the console is up. */
+static uint8_t s_vtor_skipped;
+static uint32_t s_vtor_linked;
+#endif
+
 /* Phase 2 static background protection, programmed once beneath the per-task
  * guard (region VAIOS_MPU_GUARD_REGION wins on overlap). Regions 0..3; 4..6 stay
  * free for the Phase 3 per-task set. Safe core = SRAM W^X + peripherals priv+XN;
@@ -722,9 +736,13 @@ static void v_mpu_static_protect(void) {
    *    bootloader slot image (vector_base.ld names it). If the linker address is
    *    not a usable table address, leave VTOR as the startup/bootloader set it
    *    and skip the trap rather than fault every vector fetch. */
-  extern const char __vaios_vector_base[];
   uint32_t vtor = v_port_vector_base((uint32_t)(uintptr_t)__vaios_vector_base);
-  if (vtor != 0u) {
+  if (vtor == 0u) {
+    /* Not logged here: this runs before the console is up. v_port_mpu_report
+     * says so once it is. */
+    s_vtor_skipped = 1u;
+    s_vtor_linked = (uint32_t)(uintptr_t)__vaios_vector_base;
+  } else {
     SCB_VTOR = vtor;
     __asm volatile("dsb" ::: "memory");
     __asm volatile("isb" ::: "memory");
@@ -737,6 +755,19 @@ static void v_mpu_static_protect(void) {
 #endif
 }
 #endif /* VAIOS_MPU_STATIC_PROTECT */
+
+void v_port_mpu_report(void) {
+#if VAIOS_MPU_STATIC_PROTECT && VAIOS_MPU_NULL_GUARD
+  if (!s_vtor_skipped)
+    return;
+  s_vtor_skipped = 0u; /* once */
+  v_log(LOG_WARN,
+        "mpu: NULL guard skipped: vector table at 0x%x is not a usable VTOR "
+        "address (undefined, misaligned or outside flash); VTOR left as the "
+        "startup set it. See docs/consumer-interface.md, vector base",
+        (unsigned)s_vtor_linked);
+#endif
+}
 
 void v_port_mpu_init(void) {
   if (!hal_mpu_present())
@@ -850,6 +881,7 @@ void v_port_mpu_apply(const uint32_t enc[2], uint32_t count) {
 }
 #else
 void v_port_mpu_init(void) {}
+void v_port_mpu_report(void) {}
 int v_port_stack_guard_encode(void *base, uint32_t size, uint32_t out[2]) {
   (void)base;
   (void)size;

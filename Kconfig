@@ -6,8 +6,9 @@
 # A few composite macros (MAX_SYSCALL_INTERRUPT_PRIORITY, the heap-algo selector,
 # PANIC) are derived from these scalars in include/vaios_config_derived.h.
 #
-# When NAVHAL is enabled the NavHAL Kconfig tree is sourced in below, so one
-# menuconfig / one .config covers both the kernel and the HAL driver set. See
+# This file holds the vaios symbols only. Kconfig.top sources it together with
+# NavHAL's tree (NAVHAL=ON) and the consumer app's, so one menuconfig / one
+# .config covers the kernel, the HAL driver set and the app. See
 # docs/plan/KCONFIG_CONFIG_SYSTEM_PLAN.md.
 mainmenu "vaios Configuration"
 
@@ -846,22 +847,8 @@ endmenu
 # NAVHAL=ON).
 rsource "examples/Kconfig"
 
-# When building against NavHAL, pull its entire option tree into this same
-# menu/.config so there is a single source of truth. Driven by the NAVHAL_KCONFIG
-# env var, NOT an `if` block: kconfiglib processes `source` at parse time
-# regardless of `if` conditions, so a guard would still try (and fail) to read
-# NavHAL standalone. The build sets NAVHAL_KCONFIG + $srctree when NAVHAL=ON.
-# Otherwise the generator (tools/kconfig.py) defaults it to os.devnull, an
-# absolute path, so the osource reads an empty file whatever $srctree is. It must
-# be that, not an empty string: "" is resolved against $srctree and fails to open.
-osource "$(NAVHAL_KCONFIG)"
-
-# The consumer app's own Kconfig (nav firmware), merged into the same menu/.config
-# so app feature switches, NavHAL drivers and vaios values live in one file. After
-# NavHAL's so app symbols can depend on both. Same env-var mechanism as above:
-# the build sets APP_KCONFIG from -DVAIOS_APP_KCONFIG. Otherwise tools/kconfig.py
-# defaults it to os.devnull, an absolute path, so the osource reads an empty file
-# (an empty string would be resolved against $srctree and fail to open). App
-# symbols are not emitted into vaios_autoconf.h (tools/kconfig.py); the consumer
-# generates its own header. The app Kconfig must rsource its own includes.
-osource "$(APP_KCONFIG)"
+# NavHAL's and the consumer app's Kconfig are NOT sourced from here. They are
+# sourced by Kconfig.top, the top file vaios's own build and tools/kconfig.py
+# open. A project that merges vaios into a Kconfig tree of its own (a nav firmware
+# project sources this file next to NavHAL's and the app's) therefore gets the
+# vaios symbols alone, and no environment variable has to be set for it.
