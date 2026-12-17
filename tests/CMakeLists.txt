@@ -147,6 +147,7 @@ set(TEST_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/test_uaccess.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/test_stage5_regress.c"  # expected-fail regressions
     "${CMAKE_CURRENT_SOURCE_DIR}/test_upipe.c"  # v_upipe ring (header-only)
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_vector_base.c"  # VTOR selection
 )
 
 # -------------------------------------------------------------------------
@@ -188,6 +189,13 @@ target_compile_options(vaios_tests PRIVATE
 # -------------------------------------------------------------------------
 enable_testing()
 add_test(NAME vaios_tests COMMAND vaios_tests)
+
+# The link side of VTOR selection: the real linker fragment at a flat and a
+# bootloader-slot origin. Needs arm-none-eabi-gcc; reports SKIPPED without it.
+add_test(NAME vaios_vector_base_link
+         COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/vector_base_link_test.sh
+                 ${VAIOS_ROOT})
+set_tests_properties(vaios_vector_base_link PROPERTIES SKIP_RETURN_CODE 77)
 set_tests_properties(vaios_tests PROPERTIES
     PASS_REGULAR_EXPRESSION "0 failed"
     ENVIRONMENT "${VAIOS_SANITIZER_ENV}"

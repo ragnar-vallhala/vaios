@@ -15,6 +15,7 @@ static const test_suite_t *const host_suites[] = {
     &ipc_suite,    &pbus_suite,  &bus_suite,       &structure_suite, &vfs_suite,
     &vaios_suite,  &perf_suite,
     &uaccess_suite, &stage5_regress_suite, &upipe_suite,
+    &vector_base_suite,
 };
 
 int main(void) {
