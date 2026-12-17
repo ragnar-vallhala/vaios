@@ -575,6 +575,9 @@ else()
   # through the 0.3.2 -> 0.3.9 bump because it only bites when an EXECUTABLE is
   # linked, and the NAVHAL=OFF checks build the `vaios` library target.
   set(CMAKE_EXE_LINKER_FLAGS "-T ${NAVHAL_DIR}/src/board/${BOARD}/linker.ld -L ${NAVHAL_DIR}/src/arch/${VAIOS_PORT}/link -nostdlib ${FPU_FLAGS} --specs=nosys.specs --specs=nano.specs")
+  # Names where this image's vector table landed (__vaios_vector_base), so VTOR
+  # follows the link address: flat at 0x08000000 or a bootloader slot image.
+  string(APPEND CMAKE_EXE_LINKER_FLAGS " -T ${CMAKE_CURRENT_SOURCE_DIR}/portable/${VAIOS_PORT}/vector_base.ld")
 endif()
 
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/include  ${CMAKE_CURRENT_SOURCE_DIR}/portable/${VAIOS_PORT})

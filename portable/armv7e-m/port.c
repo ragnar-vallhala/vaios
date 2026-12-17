@@ -283,7 +283,10 @@ static int isr_contain(uint32_t exc_return, uint32_t *frame) {
   NVIC_ICER[w] = bit;
   NVIC_ICPR[w] = bit;
   irq_failed[w] |= bit;
-  v_isr_abandon_msp = *(volatile uint32_t *)SCB_VTOR_REG; // MSP's top
+  // MSP's top: word 0 of the live vector table. VTOR is the image's own table
+  // (v_port_mpu_init, or the bootloader before it), so this is right for a flat
+  // image and a slot image alike.
+  v_isr_abandon_msp = *(volatile uint32_t *)SCB_VTOR_REG;
   v_isr_abandon_exc = exc;
   frame[6] = (uint32_t)isr_abandon & ~1u;
   frame[7] = (frame[7] & ~XPSR_ICI_IT) | (1u << 24);

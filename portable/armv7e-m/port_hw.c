@@ -14,6 +14,7 @@
  */
 
 #include "port.h"
+#include "port_vector_base.h"
 #include "vaios_config.h"
 #include "utils.h" // v_log (report a console that refused to start)
 #include "periph_bus.h" // v_dma_claim (SDIO's streams)
@@ -716,15 +717,23 @@ static void v_mpu_static_protect(void) {
   /* 3: NULL / low-alias trap [0, 1 MB): no access — catch NULL+offset derefs.
    *    vaios's own startup.s leaves SCB->VTOR at the 0x0 reset alias, so relocate
    *    the vector table to flash FIRST — otherwise this region would fault every
-   *    exception vector fetch. The table lives at flash origin (.isr_vector). */
-  SCB_VTOR = 0x08000000u;
-  __asm volatile("dsb" ::: "memory");
-  __asm volatile("isb" ::: "memory");
-  static const hal_mpu_region_t null_guard = {
-      .base = 0x00000000u, .size = HAL_MPU_SIZE_1MB, .ap = HAL_MPU_AP_NONE,
-      .mem = HAL_MPU_MEM_STRONGLY_ORDERED, .executable = false,
-      .shareable = false, .srd_mask = 0};
-  hal_mpu_configure_region(3u, &null_guard);
+   *    exception vector fetch. The table is the image's own .isr_vector, at
+   *    FLASH origin: 0x08000000 for a flat image, the slot origin for a
+   *    bootloader slot image (vector_base.ld names it). If the linker address is
+   *    not a usable table address, leave VTOR as the startup/bootloader set it
+   *    and skip the trap rather than fault every vector fetch. */
+  extern const char __vaios_vector_base[];
+  uint32_t vtor = v_port_vector_base((uint32_t)(uintptr_t)__vaios_vector_base);
+  if (vtor != 0u) {
+    SCB_VTOR = vtor;
+    __asm volatile("dsb" ::: "memory");
+    __asm volatile("isb" ::: "memory");
+    static const hal_mpu_region_t null_guard = {
+        .base = 0x00000000u, .size = HAL_MPU_SIZE_1MB, .ap = HAL_MPU_AP_NONE,
+        .mem = HAL_MPU_MEM_STRONGLY_ORDERED, .executable = false,
+        .shareable = false, .srd_mask = 0};
+    hal_mpu_configure_region(3u, &null_guard);
+  }
 #endif
 }
 #endif /* VAIOS_MPU_STATIC_PROTECT */

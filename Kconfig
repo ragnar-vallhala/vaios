@@ -321,8 +321,8 @@ config VAIOS_MPU_NULL_GUARD
     default y
     help
       Add a no-access region at [0, 1 MB) to trap NULL and near-NULL derefs.
-      v_port_mpu_init relocates SCB->VTOR to the flash vector table (0x08000000)
-      before arming this region, so exception vector fetches do not alias into
+      v_port_mpu_init relocates SCB->VTOR to the image's own flash vector table
+      (0x08000000 flat, the slot origin for a bootloader slot image) before arming this region, so exception vector fetches do not alias into
       it. Hardware-validated on the Nucleo-F401RE (boots with the guard armed; a
       NULL write traps with MMFSR DACCVIOL at addr 0x0).
 config VAIOS_MPU_USER_SEPARATION
