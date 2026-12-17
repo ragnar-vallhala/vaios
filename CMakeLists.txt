@@ -175,7 +175,7 @@ endif()
 # the header into vaios's own TUs below (Linux `-include autoconf.h` style,
 # mirroring NavHAL's navhal_target.h). Precedence is -D > Kconfig > derived.
 #
-# When NAVHAL is on, vaios's Kconfig `osource`s NavHAL's, so ONE .config /
+# When NAVHAL is on, Kconfig.top `osource`s NavHAL's, so ONE .config /
 # menuconfig covers both. That single unified .config is also what drives
 # navhal_target.h (staged as extern/NavHAL/.config in the NAVHAL block below) —
 # a single source of truth, no NavHAL change (kconfiglib load_config ignores the
@@ -236,11 +236,21 @@ if(NAVHAL)
       "NAVHAL_KCONFIG=${NAVHAL_DIR}/Kconfig"
       "srctree=${NAVHAL_DIR}")
 endif()
+# Empty (or unset) means no app Kconfig. A relative path is taken against the
+# top-level project's source dir, the way a consumer writes it. A directory or a
+# file that is not there is an error naming this variable, before any generator
+# runs: the generator's own failure would name a path vaios built, not yours.
 if(VAIOS_APP_KCONFIG)
-  if(NOT EXISTS "${VAIOS_APP_KCONFIG}")
-    message(FATAL_ERROR "VAIOS_APP_KCONFIG '${VAIOS_APP_KCONFIG}' does not exist")
+  get_filename_component(_vaios_app_kconfig "${VAIOS_APP_KCONFIG}" ABSOLUTE
+                         BASE_DIR "${CMAKE_SOURCE_DIR}")
+  if(IS_DIRECTORY "${_vaios_app_kconfig}")
+    message(FATAL_ERROR "VAIOS_APP_KCONFIG '${VAIOS_APP_KCONFIG}' is a directory; "
+                        "it must name the app's Kconfig file")
   endif()
-  get_filename_component(_vaios_app_kconfig "${VAIOS_APP_KCONFIG}" ABSOLUTE)
+  if(NOT EXISTS "${_vaios_app_kconfig}")
+    message(FATAL_ERROR "VAIOS_APP_KCONFIG '${VAIOS_APP_KCONFIG}' does not exist "
+                        "(looked for ${_vaios_app_kconfig})")
+  endif()
   list(APPEND _vaios_gen_vars "APP_KCONFIG=${_vaios_app_kconfig}")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_vaios_app_kconfig}")
 endif()
@@ -274,7 +284,7 @@ if(NOT EXISTS "${_vaios_dotconfig}")
 endif()
 execute_process(
   COMMAND ${_vaios_gen_env} ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/kconfig.py"
-          --kconfig "${CMAKE_CURRENT_SOURCE_DIR}/Kconfig"
+          --kconfig "${CMAKE_CURRENT_SOURCE_DIR}/Kconfig.top"
           --config "${_vaios_dotconfig}"
           --header-out "${VAIOS_AUTOCONF}"
           --cmake-out "${CMAKE_BINARY_DIR}/vaios_config.cmake"
@@ -334,7 +344,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_vaios_dotconf
 add_custom_target(menuconfig
   COMMAND ${_vaios_gen_env} ${Python3_EXECUTABLE}
           "${CMAKE_CURRENT_SOURCE_DIR}/tools/kconfig.py" --menuconfig
-          --kconfig "${CMAKE_CURRENT_SOURCE_DIR}/Kconfig" --config "${_vaios_dotconfig}"
+          --kconfig "${CMAKE_CURRENT_SOURCE_DIR}/Kconfig.top" --config "${_vaios_dotconfig}"
   USES_TERMINAL
   COMMENT "vaios menuconfig — re-run cmake afterwards to regenerate config headers")
 message(STATUS "VAIOS: Kconfig config generated -> ${VAIOS_AUTOCONF}")

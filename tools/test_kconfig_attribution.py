@@ -19,7 +19,7 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-KCONFIGS = ["Kconfig", "examples/Kconfig",
+KCONFIGS = ["Kconfig", "Kconfig.top", "examples/Kconfig",
             "portable/armv7e-m/Kconfig", "portable/host/Kconfig"]
 
 # A vaios symbol (defined in vaios's Kconfig) that the app extends.
@@ -49,6 +49,8 @@ def write(path, text):
 
 def make_nested_vaios(dest):
     for rel in KCONFIGS:
+        if not os.path.exists(os.path.join(ROOT, rel)):
+            continue  # Kconfig.top only exists once the top file is split out
         os.makedirs(os.path.dirname(os.path.join(dest, rel)), exist_ok=True)
         shutil.copy(os.path.join(ROOT, rel), os.path.join(dest, rel))
     os.makedirs(os.path.join(dest, "tools"))
@@ -56,7 +58,8 @@ def make_nested_vaios(dest):
                 os.path.join(dest, "tools", "kconfig.py"))
 
 
-def run(tmp, vaios, name, navhal_dir=None, app_kconfig=None):
+def run(tmp, vaios, name, navhal_dir=None, app_kconfig=None, raw_env=None,
+        check_rc=True):
     """Run the nested kconfig.py the way the build does; return the header text."""
     env = dict(os.environ)
     for var in ("NAVHAL_KCONFIG", "APP_KCONFIG", "srctree"):
@@ -66,12 +69,16 @@ def run(tmp, vaios, name, navhal_dir=None, app_kconfig=None):
         env["srctree"] = navhal_dir
     if app_kconfig:
         env["APP_KCONFIG"] = app_kconfig
+    env.update(raw_env or {})
     header = os.path.join(tmp, name + ".h")
-    subprocess.run(
+    res = subprocess.run(
         [sys.executable, os.path.join(vaios, "tools", "kconfig.py"),
          "--config", os.path.join(tmp, name + ".config"),
          "--header-out", header],
-        env=env, check=True, stdout=subprocess.DEVNULL)
+        env=env, check=check_rc, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, text=True)
+    if not check_rc:
+        return res
     with open(header) as f:
         return f.read()
 
@@ -136,6 +143,63 @@ def main():
               "symlinked NavHAL symbol is not emitted")
         check(not defines(linked, APP_ONLY), "app-only symbol is not emitted")
         check(defines(linked, EXTENDED), f"{EXTENDED} is still emitted")
+
+
+        print("the env vars as a caller can leave them:")
+        # Empty means none, exactly like unset: an empty string would otherwise
+        # expand to $srctree/ (a directory) and kconfiglib would fail with EISDIR.
+        for var, kw, ref in (("APP_KCONFIG", {"navhal_dir": navhal}, base),
+                             ("NAVHAL_KCONFIG", {}, solo)):
+            r = run(tmp, vaios, "empty_" + var, raw_env={var: ""}, check_rc=False,
+                    **kw)
+            out = ""
+            if r.returncode == 0:
+                with open(os.path.join(tmp, "empty_" + var + ".h")) as f:
+                    out = f.read()
+            check(r.returncode == 0 and out == ref, f"{var}='' is the same as unset"
+                  + ("" if r.returncode == 0
+                     else ": " + r.stderr.strip().splitlines()[-1][:120]))
+        # A relative path is taken against the working directory, not $srctree.
+        rel = subprocess.run(
+            [sys.executable, os.path.join(vaios, "tools", "kconfig.py"),
+             "--config", os.path.join(tmp, "rel.config"),
+             "--header-out", os.path.join(tmp, "rel.h")],
+            env={**os.environ, "NAVHAL_KCONFIG": os.path.join(navhal, "Kconfig"),
+                 "srctree": navhal, "APP_KCONFIG": "Kconfig"},
+            cwd=app, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        check(rel.returncode == 0, "APP_KCONFIG relative to the cwd is read")
+        for what, value in (("a directory", app),
+                            ("a missing file", os.path.join(app, "nope"))):
+            r = run(tmp, vaios, "bad", navhal_dir=navhal, raw_env={"APP_KCONFIG": value},
+                    check_rc=False)
+            check(r.returncode != 0 and "APP_KCONFIG" in r.stderr
+                  and "EISDIR" not in r.stderr,
+                  f"APP_KCONFIG naming {what}: FATAL that names the variable")
+
+        print("a merged tree of the consumer's own (what nav builds):")
+        # nav sources NavHAL's Kconfig, vaios's Kconfig and the app's itself, with
+        # $srctree at NavHAL and only NAVHAL_KCONFIG pointed at a stub. vaios's
+        # Kconfig must load with no APP_KCONFIG in the environment: it used to
+        # `osource "$(APP_KCONFIG)"`, which expanded to $srctree/ -> EISDIR.
+        mnavhal = os.path.join(tmp, "merged_navhal")
+        write(os.path.join(mnavhal, "Kconfig"), NAVHAL_STUB)
+        stub = os.path.join(tmp, "empty.Kconfig")
+        write(stub, "# empty\n")
+        merged = os.path.join(tmp, "merged.Kconfig")
+        write(merged, f'mainmenu "app"\nsource "{os.path.join(mnavhal, "Kconfig")}"\n'
+                      f'source "{os.path.join(ROOT, "Kconfig")}"\n'
+                      f'menu "App"\nsource "{os.path.join(app, "Kconfig")}"\nendmenu\n')
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("APP_KCONFIG", "NAVHAL_KCONFIG", "srctree")}
+        env.update({"srctree": mnavhal, "NAVHAL_KCONFIG": stub})
+        r = subprocess.run(
+            [sys.executable, "-c",
+             "import sys, kconfiglib; kconfiglib.Kconfig(sys.argv[1], warn=False)",
+             merged], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True)
+        check(r.returncode == 0,
+              "vaios's Kconfig loads inside a merged tree with APP_KCONFIG unset"
+              + ("" if r.returncode == 0 else "\n" + r.stderr.strip().splitlines()[-1]))
 
     print("kconfig attribution: " +
           ("FAILED (%d)" % len(failures) if failures else "all checks passed"))

@@ -31,12 +31,12 @@ except ImportError:
     )
     sys.exit(1)
 
-# vaios's own top Kconfig, absolute. Used as the --kconfig default so a bare
+# vaios's own top Kconfig (Kconfig.top: vaios + NavHAL + app), absolute. Used as the --kconfig default so a bare
 # `kconfig.py --menuconfig` opens the vaios tree even when $srctree is exported
 # for a NAVHAL build — kconfiglib resolves a *relative* top Kconfig against
 # $srctree, which would otherwise open extern/NavHAL/Kconfig instead.
 _VAIOS_KCONFIG = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "Kconfig")
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "Kconfig.top")
 
 
 _VAIOS_ROOT = os.path.dirname(os.path.realpath(_VAIOS_KCONFIG))
@@ -91,11 +91,7 @@ def run_menuconfig(kconfig_file, config_file):
     try:
         from menuconfig import menuconfig
         os.environ["KCONFIG_CONFIG"] = config_file
-        # Same osource "$(NAVHAL_KCONFIG)" guard as load_kconfig(): unset
-        # expands to $srctree/ (a directory -> EISDIR), so point it at an
-        # empty source to make the osource a genuine no-op when NAVHAL is off.
-        os.environ.setdefault("NAVHAL_KCONFIG", os.devnull)
-        os.environ.setdefault("APP_KCONFIG", os.devnull)  # same, for the app tree
+        _normalize_kconfig_env()
         # Colour theme for the TUI (kconfiglib reads MENUCONFIG_STYLE): dark
         # navy headline bars over the terminal's own background, dark-cyan
         # selection, bright high-contrast text. setdefault so a user-exported
@@ -139,14 +135,36 @@ def apply_example_override(kb, token):
     print(f"Example override: {name}=y (selects cascaded)")
 
 
+def _normalize_kconfig_env():
+    """Make Kconfig.top's `osource "$(NAVHAL_KCONFIG)"` / `"$(APP_KCONFIG)"` safe.
+
+    Unset OR empty means "none": point it at os.devnull, an absolute path, so the
+    osource reads an empty file. (An empty string expands to $srctree/, a
+    directory, and kconfiglib fails with EISDIR.) A relative value is made
+    absolute against the working directory, not $srctree. A directory or a file
+    that does not exist is a configuration mistake: say which variable, rather
+    than let kconfiglib report a path it built itself."""
+    for var in ("NAVHAL_KCONFIG", "APP_KCONFIG"):
+        val = os.environ.get(var, "")
+        if not val:
+            os.environ[var] = os.devnull
+            continue
+        if val == os.devnull:
+            continue
+        path = os.path.abspath(val)
+        if os.path.isdir(path):
+            sys.stderr.write(f"FATAL: {var} '{val}' is a directory; it must name "
+                             f"a Kconfig file.\n")
+            sys.exit(1)
+        if not os.path.isfile(path):
+            sys.stderr.write(f"FATAL: {var} '{val}' does not exist.\n")
+            sys.exit(1)
+        os.environ[var] = path
+
+
 def load_kconfig(kconfig_path, config_path):
     os.environ["KCONFIG_CONFIG"] = config_path
-    # The top Kconfig does `osource "$(NAVHAL_KCONFIG)"`. When NAVHAL is off the
-    # build leaves it unset; point it at an empty source so osource is a genuine
-    # no-op (osource "" would expand to $srctree/, a directory -> EISDIR).
-    os.environ.setdefault("NAVHAL_KCONFIG", os.devnull)
-    # Same for the consumer app's Kconfig (osource "$(APP_KCONFIG)").
-    os.environ.setdefault("APP_KCONFIG", os.devnull)
+    _normalize_kconfig_env()
     kb = kconfiglib.Kconfig(kconfig_path, warn=False)
     if os.path.exists(config_path):
         kb.load_config(config_path)  # ignores symbols not in this tree

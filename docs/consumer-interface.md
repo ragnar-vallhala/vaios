@@ -131,9 +131,23 @@ one place (`menuconfig` shows all three trees):
 set(VAIOS_APP_KCONFIG "${CMAKE_SOURCE_DIR}/Kconfig" CACHE FILEPATH "")
 ```
 
-Set it before `add_subdirectory(vaios)`. Empty (the default) means no app tree;
-it works with `NAVHAL` on or off. The app Kconfig is sourced after NavHAL's, so
-its symbols may depend on vaios and NavHAL symbols.
+Set it before `add_subdirectory(vaios)`. Empty or unset (the default) means no
+app tree; it works with `NAVHAL` on or off. The app Kconfig is sourced after
+NavHAL's, so its symbols may depend on vaios and NavHAL symbols.
+
+* A relative path is taken against the top-level project's source directory. A
+  directory, or a file that is not there, stops configure with a message that
+  names `VAIOS_APP_KCONFIG`.
+* The same holds for the generator's environment variables `APP_KCONFIG` and
+  `NAVHAL_KCONFIG` when `tools/kconfig.py` is run by hand: empty is the same as
+  unset, a relative path is taken against the working directory, and a directory
+  or a missing file is a `FATAL` naming the variable.
+* A project that builds a Kconfig tree of its own (a nav firmware project sources
+  NavHAL's, each dependency's and the app's Kconfig into one merged file) sources
+  vaios's plain `Kconfig`. That file holds the vaios symbols only; it does not
+  read `NAVHAL_KCONFIG` or `APP_KCONFIG`, so nothing has to be exported for it.
+  `Kconfig.top` is vaios's own entry point (it sources `Kconfig`, then NavHAL's
+  and the app's through those variables); a consumer does not use it.
 
 * The app Kconfig must use `rsource` for its own includes. A plain `source`
   resolves against `$srctree`, which points at NavHAL when `NAVHAL=ON`.
@@ -175,6 +189,7 @@ will not. From 1.0, only a MAJOR bump may.
 * The `VAIOS_MODULE_*` macros, and that they reflect what was compiled.
 * That vaios's newlib retargeting beats libnosys (see above), and the
   `VAIOS_NEWLIB_RETARGET` switch.
+* `VAIOS_APP_KCONFIG`, and that vaios's plain `Kconfig` needs no environment variable to be loaded.
 
 Not promised: the individual Kconfig macros in `vaios_autoconf.h` (they follow
 `Kconfig`), the `portable/<port>/` header set beyond `port.h`, and anything

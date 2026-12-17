@@ -196,6 +196,15 @@ add_test(NAME vaios_vector_base_link
          COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/vector_base_link_test.sh
                  ${VAIOS_ROOT})
 set_tests_properties(vaios_vector_base_link PROPERTIES SKIP_RETURN_CODE 77)
+
+# A consumer project built against this checkout (the VAIOS_APP_KCONFIG cases and
+# the vector-base cases). Needs the arm toolchain and the NavHAL submodule;
+# SKIPPED without them. Configures and links a few times: tens of seconds.
+add_test(NAME vaios_consumer_app
+         COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/consumer_app_test.sh
+                 ${VAIOS_ROOT})
+set_tests_properties(vaios_consumer_app PROPERTIES SKIP_RETURN_CODE 77
+                                                  TIMEOUT 600)
 set_tests_properties(vaios_tests PROPERTIES
     PASS_REGULAR_EXPRESSION "0 failed"
     ENVIRONMENT "${VAIOS_SANITIZER_ENV}"

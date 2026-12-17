@@ -65,6 +65,33 @@ jobs:
             "${{ github.event.pull_request.base.sha }}" \
             "${{ github.event.pull_request.head.sha }}"
 
+  consumer-app:
+    name: Consumer app builds against this checkout
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The fixture builds the real HAL (NAVHAL=ON), so the submodule is
+          # needed, as in the sitl job.
+          submodules: recursive
+
+      - name: Install toolchain and Kconfig
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+              gcc-arm-none-eabi libnewlib-arm-none-eabi \
+              cmake make python3 python3-pip
+          python3 -m pip install --break-system-packages kconfiglib
+
+      # A firmware project of its own (tests/consumer_app) that adds vaios as a
+      # subdirectory, merges its own Kconfig, and links its own executable with
+      # the board's linker script, as a nav app does. Configure and link only; it
+      # never runs. Covers VAIOS_APP_KCONFIG (empty, relative, absolute, a
+      # directory, a missing file); the code before the fix failed it with an
+      # EISDIR.
+      - name: Build the consumer app
+        run: bash tests/consumer_app_test.sh "$PWD"
+
   sitl:
     name: On-target (Renode) tests
     runs-on: ubuntu-latest
