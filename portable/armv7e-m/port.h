@@ -142,6 +142,10 @@ int v_port_user_region(uintptr_t a, int write, uintptr_t *end);
 // or when VAIOS_MPU_ENABLE is off. See docs/plan/MPU_CACHE_INTEGRATION_PLAN.md.
 // Enable the MPU (background region privileged) + MemManage fault, once at init.
 void v_port_mpu_init(void);
+// Log, once, anything v_port_mpu_init had to skip (it runs before the console is
+// up, so it only records it). Call after the console is started; a no-op when
+// nothing was skipped.
+void v_port_mpu_report(void);
 // Pre-encode a no-access stack-guard region of `size` bytes at `base` into the
 // two-word RBAR/RASR pair `out`. Returns 0 on success, non-zero if unavailable.
 int v_port_stack_guard_encode(void *base, uint32_t size, uint32_t out[2]);

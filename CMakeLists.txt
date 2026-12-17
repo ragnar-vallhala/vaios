@@ -175,7 +175,7 @@ endif()
 # the header into vaios's own TUs below (Linux `-include autoconf.h` style,
 # mirroring NavHAL's navhal_target.h). Precedence is -D > Kconfig > derived.
 #
-# When NAVHAL is on, vaios's Kconfig `osource`s NavHAL's, so ONE .config /
+# When NAVHAL is on, Kconfig.top `osource`s NavHAL's, so ONE .config /
 # menuconfig covers both. That single unified .config is also what drives
 # navhal_target.h (staged as extern/NavHAL/.config in the NAVHAL block below) —
 # a single source of truth, no NavHAL change (kconfiglib load_config ignores the
@@ -225,10 +225,37 @@ set(NAVHAL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/extern/NavHAL" CACHE PATH
 # to osource (unset -> standalone, sources nothing); srctree roots NavHAL's own
 # `source "src/..."` lines. Standalone builds set neither.
 set(_vaios_gen_env "")
+# The consumer app's Kconfig (a nav firmware project sets this), merged into the
+# same .config after NavHAL's; independent of NAVHAL. Its symbols are not emitted
+# into vaios's outputs. The file must rsource its own includes.
+set(VAIOS_APP_KCONFIG "" CACHE FILEPATH
+    "Consumer app Kconfig to merge into the single .config (empty: none)")
+set(_vaios_gen_vars "")
 if(NAVHAL)
-  set(_vaios_gen_env ${CMAKE_COMMAND} -E env
+  list(APPEND _vaios_gen_vars
       "NAVHAL_KCONFIG=${NAVHAL_DIR}/Kconfig"
       "srctree=${NAVHAL_DIR}")
+endif()
+# Empty (or unset) means no app Kconfig. A relative path is taken against the
+# top-level project's source dir, the way a consumer writes it. A directory or a
+# file that is not there is an error naming this variable, before any generator
+# runs: the generator's own failure would name a path vaios built, not yours.
+if(VAIOS_APP_KCONFIG)
+  get_filename_component(_vaios_app_kconfig "${VAIOS_APP_KCONFIG}" ABSOLUTE
+                         BASE_DIR "${CMAKE_SOURCE_DIR}")
+  if(IS_DIRECTORY "${_vaios_app_kconfig}")
+    message(FATAL_ERROR "VAIOS_APP_KCONFIG '${VAIOS_APP_KCONFIG}' is a directory; "
+                        "it must name the app's Kconfig file")
+  endif()
+  if(NOT EXISTS "${_vaios_app_kconfig}")
+    message(FATAL_ERROR "VAIOS_APP_KCONFIG '${VAIOS_APP_KCONFIG}' does not exist "
+                        "(looked for ${_vaios_app_kconfig})")
+  endif()
+  list(APPEND _vaios_gen_vars "APP_KCONFIG=${_vaios_app_kconfig}")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_vaios_app_kconfig}")
+endif()
+if(_vaios_gen_vars)
+  set(_vaios_gen_env ${CMAKE_COMMAND} -E env ${_vaios_gen_vars})
 endif()
 # The NavHAL config this build uses: -DNAVHAL_CONFIG_FILE (e.g. the soft-float
 # config tools/test_qemu_smoke.sh passes), else the repo's navhal.config. Resolved
@@ -257,7 +284,7 @@ if(NOT EXISTS "${_vaios_dotconfig}")
 endif()
 execute_process(
   COMMAND ${_vaios_gen_env} ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/kconfig.py"
-          --kconfig "${CMAKE_CURRENT_SOURCE_DIR}/Kconfig"
+          --kconfig "${CMAKE_CURRENT_SOURCE_DIR}/Kconfig.top"
           --config "${_vaios_dotconfig}"
           --header-out "${VAIOS_AUTOCONF}"
           --cmake-out "${CMAKE_BINARY_DIR}/vaios_config.cmake"
@@ -317,7 +344,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_vaios_dotconf
 add_custom_target(menuconfig
   COMMAND ${_vaios_gen_env} ${Python3_EXECUTABLE}
           "${CMAKE_CURRENT_SOURCE_DIR}/tools/kconfig.py" --menuconfig
-          --kconfig "${CMAKE_CURRENT_SOURCE_DIR}/Kconfig" --config "${_vaios_dotconfig}"
+          --kconfig "${CMAKE_CURRENT_SOURCE_DIR}/Kconfig.top" --config "${_vaios_dotconfig}"
   USES_TERMINAL
   COMMENT "vaios menuconfig — re-run cmake afterwards to regenerate config headers")
 message(STATUS "VAIOS: Kconfig config generated -> ${VAIOS_AUTOCONF}")
@@ -540,6 +567,16 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_ASM_FLAGS "${PORT_ARCH_FLAGS} ${FPU_FLAGS}")
 set(CMAKE_C_FLAGS "${PORT_ARCH_FLAGS} ${FPU_FLAGS} -Wall -O2 -g -std=c11")
 
+# The linker fragment that defines __vaios_vector_base (where this image's vector
+# table landed). Published for a consumer that links its own executable with its
+# own script: docs/consumer-interface.md, "Vector table address".
+if(NOT PORT_IS_HOSTED AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/portable/${VAIOS_PORT}/vector_base.ld")
+  set(VAIOS_VECTOR_BASE_LD "${CMAKE_CURRENT_SOURCE_DIR}/portable/${VAIOS_PORT}/vector_base.ld"
+      CACHE INTERNAL "vaios linker fragment defining __vaios_vector_base")
+endif()
+option(VAIOS_LINK_VECTOR_BASE
+       "Add the vector-base fragment to the link of whoever links the vaios target" ON)
+
 # A bare-metal port links against a board linker script with newlib specs; the
 # host port links a normal native executable against the system libc.
 if(PORT_IS_HOSTED)
@@ -558,6 +595,9 @@ else()
   # through the 0.3.2 -> 0.3.9 bump because it only bites when an EXECUTABLE is
   # linked, and the NAVHAL=OFF checks build the `vaios` library target.
   set(CMAKE_EXE_LINKER_FLAGS "-T ${NAVHAL_DIR}/src/board/${BOARD}/linker.ld -L ${NAVHAL_DIR}/src/arch/${VAIOS_PORT}/link -nostdlib ${FPU_FLAGS} --specs=nosys.specs --specs=nano.specs")
+  # Names where this image's vector table landed (__vaios_vector_base), so VTOR
+  # follows the link address: flat at 0x08000000 or a bootloader slot image.
+  string(APPEND CMAKE_EXE_LINKER_FLAGS " -T ${VAIOS_VECTOR_BASE_LD}")
 endif()
 
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/include  ${CMAKE_CURRENT_SOURCE_DIR}/portable/${VAIOS_PORT})
@@ -602,7 +642,22 @@ if(NAVHAL)
     # extern/NavHAL/.config was staged above, before the toolchain flags were
     # built, because the processor and board it resolves to decide them.
     # An explicit binary dir: NAVHAL_DIR may lie outside this source tree.
+    #
+    # NAVHAL_CONFIG_FILE means two things: here, the config to stage from
+    # (above); to NavHAL >= 0.4.2, where the .config lives, read, seeded and
+    # written back. Left visible, NavHAL would skip the .config staged above and
+    # rewrite the file given here (tests/configs/navhal_softfp.config, the
+    # temporary configs of the renode scripts) with its resolved selections.
+    # Shadow it with an empty normal variable for this one call so NavHAL keeps
+    # reading ${NAVHAL_DIR}/.config.
+    set(_vaios_saved_nav_cfg_file "${NAVHAL_CONFIG_FILE}")
+    set(NAVHAL_CONFIG_FILE "")
     add_subdirectory("${NAVHAL_DIR}" "${CMAKE_BINARY_DIR}/navhal")
+    if(DEFINED CACHE{NAVHAL_CONFIG_FILE})
+      unset(NAVHAL_CONFIG_FILE)
+    else()
+      set(NAVHAL_CONFIG_FILE "${_vaios_saved_nav_cfg_file}")
+    endif()
     # NavHAL hardcodes -O0 in its own CMAKE_C_FLAGS. Rather than editing the
     # submodule, override per target from here — gcc honours the last -O flag,
     # so a trailing -O2 wins. Keeps NavHAL (incl. the DWT cycle counter)
@@ -705,6 +760,19 @@ endif()
 
 add_subdirectory(portable) # implementations for specific architectures (context switching, interrupt handling)
 add_subdirectory(kernel) # The heart of your RTOS (scheduling, tasks, synchronization, etc.) — totally architecture independent
+
+# A consumer links its own executable, so vaios's CMAKE_EXE_LINKER_FLAGS never
+# reach it and __vaios_vector_base, which port_hw.c reads when it arms the NULL
+# guard, would be missing from the image. Linking the vaios target adds the
+# fragment to the consumer's link. Only a build embedded by a parent project
+# (vaios's own executables already carry it in CMAKE_EXE_LINKER_FLAGS: ld
+# refuses the same script twice) and only where the symbol is read. A consumer
+# whose script defines the symbol itself is unaffected (the fragment PROVIDEs it)
+# and may turn this off with -DVAIOS_LINK_VECTOR_BASE=OFF.
+if(has_parent AND VAIOS_LINK_VECTOR_BASE AND VAIOS_VECTOR_BASE_LD
+   AND NAVHAL AND CONFIG_VAIOS_MPU_NULL_GUARD)
+  target_link_options(vaios INTERFACE "SHELL:-T \"${VAIOS_VECTOR_BASE_LD}\"")
+endif()
 if(EXAMPLES)
 add_subdirectory(examples) # Small test apps showing how to use the RTOS
 endif()

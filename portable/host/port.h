@@ -75,6 +75,7 @@ static inline int v_port_is_privileged(void) { return 1; }
 
 // --- MPU: no memory protection on host; all no-ops / "unavailable". ----------
 void v_port_mpu_init(void);
+static inline void v_port_mpu_report(void) {}
 int v_port_stack_guard_encode(void *base, uint32_t size, uint32_t out[2]);
 #if VAIOS_MPU_USER_SEPARATION
 int v_port_task_region_encode(void *base, uint32_t size, uint32_t out[2]);

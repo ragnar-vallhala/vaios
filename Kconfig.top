@@ -1,0 +1,25 @@
+# vim: ft=kconfig
+#
+# The Kconfig tree vaios's own build opens (CMake and tools/kconfig.py): the vaios
+# symbols, then NavHAL's, then the consumer app's, in one menu and one .config.
+# A project that builds its own tree (a nav firmware project does) sources the
+# plain Kconfig instead and brings NavHAL and the app itself.
+rsource "Kconfig"
+
+# NavHAL's whole option tree, so there is a single source of truth. Driven by the
+# NAVHAL_KCONFIG env var, NOT an `if` block: kconfiglib processes `source` at
+# parse time regardless of `if` conditions, so a guard would still try (and fail)
+# to read NavHAL standalone. The build sets NAVHAL_KCONFIG + $srctree when
+# NAVHAL=ON. Otherwise tools/kconfig.py points it at os.devnull, an absolute path,
+# so the osource reads an empty file whatever $srctree is. It must be that, not an
+# empty string: "" is resolved against $srctree, which is a directory, and fails
+# to open (EISDIR).
+osource "$(NAVHAL_KCONFIG)"
+
+# The consumer app's own Kconfig, merged into the same menu/.config so app feature
+# switches, NavHAL drivers and vaios values live in one file. After NavHAL's so app
+# symbols can depend on both. Same mechanism: the build sets APP_KCONFIG from
+# -DVAIOS_APP_KCONFIG, tools/kconfig.py defaults it to os.devnull. App symbols are
+# not emitted into vaios_autoconf.h (tools/kconfig.py); the consumer generates its
+# own header. The app Kconfig must rsource its own includes.
+osource "$(APP_KCONFIG)"

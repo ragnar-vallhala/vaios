@@ -31,12 +31,15 @@ except ImportError:
     )
     sys.exit(1)
 
-# vaios's own top Kconfig, absolute. Used as the --kconfig default so a bare
+# vaios's own top Kconfig (Kconfig.top: vaios + NavHAL + app), absolute. Used as the --kconfig default so a bare
 # `kconfig.py --menuconfig` opens the vaios tree even when $srctree is exported
 # for a NAVHAL build — kconfiglib resolves a *relative* top Kconfig against
 # $srctree, which would otherwise open extern/NavHAL/Kconfig instead.
 _VAIOS_KCONFIG = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "Kconfig")
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "Kconfig.top")
+
+
+_VAIOS_ROOT = os.path.dirname(os.path.realpath(_VAIOS_KCONFIG))
 
 
 def parse_args():
@@ -88,10 +91,7 @@ def run_menuconfig(kconfig_file, config_file):
     try:
         from menuconfig import menuconfig
         os.environ["KCONFIG_CONFIG"] = config_file
-        # Same osource "$(NAVHAL_KCONFIG)" guard as load_kconfig(): unset
-        # expands to $srctree/ (a directory -> EISDIR), so point it at an
-        # empty source to make the osource a genuine no-op when NAVHAL is off.
-        os.environ.setdefault("NAVHAL_KCONFIG", os.devnull)
+        _normalize_kconfig_env()
         # Colour theme for the TUI (kconfiglib reads MENUCONFIG_STYLE): dark
         # navy headline bars over the terminal's own background, dark-cyan
         # selection, bright high-contrast text. setdefault so a user-exported
@@ -135,12 +135,36 @@ def apply_example_override(kb, token):
     print(f"Example override: {name}=y (selects cascaded)")
 
 
+def _normalize_kconfig_env():
+    """Make Kconfig.top's `osource "$(NAVHAL_KCONFIG)"` / `"$(APP_KCONFIG)"` safe.
+
+    Unset OR empty means "none": point it at os.devnull, an absolute path, so the
+    osource reads an empty file. (An empty string expands to $srctree/, a
+    directory, and kconfiglib fails with EISDIR.) A relative value is made
+    absolute against the working directory, not $srctree. A directory or a file
+    that does not exist is a configuration mistake: say which variable, rather
+    than let kconfiglib report a path it built itself."""
+    for var in ("NAVHAL_KCONFIG", "APP_KCONFIG"):
+        val = os.environ.get(var, "")
+        if not val:
+            os.environ[var] = os.devnull
+            continue
+        if val == os.devnull:
+            continue
+        path = os.path.abspath(val)
+        if os.path.isdir(path):
+            sys.stderr.write(f"FATAL: {var} '{val}' is a directory; it must name "
+                             f"a Kconfig file.\n")
+            sys.exit(1)
+        if not os.path.isfile(path):
+            sys.stderr.write(f"FATAL: {var} '{val}' does not exist.\n")
+            sys.exit(1)
+        os.environ[var] = path
+
+
 def load_kconfig(kconfig_path, config_path):
     os.environ["KCONFIG_CONFIG"] = config_path
-    # The top Kconfig does `osource "$(NAVHAL_KCONFIG)"`. When NAVHAL is off the
-    # build leaves it unset; point it at an empty source so osource is a genuine
-    # no-op (osource "" would expand to $srctree/, a directory -> EISDIR).
-    os.environ.setdefault("NAVHAL_KCONFIG", os.devnull)
+    _normalize_kconfig_env()
     kb = kconfiglib.Kconfig(kconfig_path, warn=False)
     if os.path.exists(config_path):
         kb.load_config(config_path)  # ignores symbols not in this tree
@@ -150,28 +174,50 @@ def load_kconfig(kconfig_path, config_path):
     return kb
 
 
-def _navhal_root():
-    """Absolute dir of the sourced NavHAL Kconfig, or None when not sourcing it."""
-    kcfg = os.environ.get("NAVHAL_KCONFIG", "")
+def _kconfig_root(var):
+    """Real dir of the Kconfig file named by env var <var>, or None when unset
+    (or the /dev/null stub)."""
+    kcfg = os.environ.get(var, "")
     if not kcfg or kcfg == os.devnull:
         return None
-    return os.path.abspath(os.path.dirname(kcfg))
+    return os.path.realpath(os.path.dirname(kcfg))
 
 
-def _is_vaios_sym(sym, navhal_root, srctree):
-    """True if the symbol has any definition outside the NavHAL subtree. When
-    NAVHAL is sourced, kb.unique_defined_syms also holds NavHAL's ~100 DRV_*/
-    ARCH_* etc.; those belong in navhal_target.h (NavHAL's own run emits them
-    from the same unified .config), NOT unprefixed in vaios's outputs. NavHAL
-    symbols carry $srctree-relative filenames (e.g. 'src/arch/...'), vaios's an
-    absolute path — resolve both before comparing."""
-    if navhal_root is None:
+def _foreign_roots():
+    """Dirs of the sourced Kconfig trees whose symbols are NOT vaios's: NavHAL's
+    (they go to navhal_target.h) and the consumer app's (nav's app header)."""
+    return [r for r in (_kconfig_root("NAVHAL_KCONFIG"),
+                        _kconfig_root("APP_KCONFIG")) if r]
+
+
+def _under(path, root):
+    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def _is_vaios_sym(sym, foreign_roots, srctree):
+    """True if the symbol has any definition site owned by vaios. When NavHAL or
+    an app Kconfig is sourced, kb.unique_defined_syms also holds their symbols;
+    those belong in navhal_target.h / the app's own header, NOT unprefixed in
+    vaios's outputs. A file is owned by the innermost root containing it, among
+    the foreign roots and vaios's own dir: the trees nest (NavHAL under
+    vaios/extern, vaios under <app>/.nav/deps), so a plain "under a foreign
+    root" test would misclassify. A file under none of them counts as vaios's.
+    NavHAL symbols carry $srctree-relative filenames, vaios's/the app's absolute
+    ones: resolve all to real paths before comparing. A vaios symbol merely
+    extended in the app still has its vaios definition site, so it stays vaios's."""
+    if not foreign_roots:
         return True
     for node in sym.nodes:
         fn = node.filename or ""
-        absfn = fn if os.path.isabs(fn) else os.path.abspath(os.path.join(srctree, fn))
-        if not absfn.startswith(navhal_root):
-            return True  # a non-NavHAL (vaios) definition site
+        absfn = os.path.realpath(
+            fn if os.path.isabs(fn) else os.path.join(srctree, fn))
+        best = _VAIOS_ROOT
+        best_len = len(best) if _under(absfn, best) else -1
+        for r in foreign_roots:
+            if _under(absfn, r) and len(r) > best_len:
+                best, best_len = r, len(r)
+        if best == _VAIOS_ROOT:
+            return True  # a vaios definition site
     return False
 
 
@@ -199,7 +245,7 @@ def generate_header(kb, output_path):
         f.write("/* Automatically generated by tools/kconfig.py. DO NOT EDIT. */\n")
         f.write("/* Source: vaios Kconfig + .config */\n\n")
         f.write("#ifndef VAIOS_AUTOCONF_H\n#define VAIOS_AUTOCONF_H\n\n")
-        nav, src = _navhal_root(), os.environ.get("srctree", "")
+        nav, src = _foreign_roots(), os.environ.get("srctree", "")
         for sym in kb.unique_defined_syms:
             if sym.name and _is_vaios_sym(sym, nav, src):
                 _emit_define(f, sym.name, sym)
@@ -210,7 +256,7 @@ def generate_cmake(kb, output_path):
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     with open(output_path, "w") as f:
         f.write("# Automatically generated by tools/kconfig.py. DO NOT EDIT.\n\n")
-        nav, src = _navhal_root(), os.environ.get("srctree", "")
+        nav, src = _foreign_roots(), os.environ.get("srctree", "")
         for sym in kb.unique_defined_syms:
             if not sym.name or not _is_vaios_sym(sym, nav, src):
                 continue

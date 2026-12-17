@@ -9,6 +9,7 @@ chronologically.
 
 | File | Summary | Severity | Date |
 | ---- | ------- | -------- | ---- |
+| [2026-12-17-fix-slot-app-vtor-and-nav-app-build.md](2026-12-17-fix-slot-app-vtor-and-nav-app-build.md) | VTOR follows the image's own vector table (bootloader slot apps); vaios builds inside a nav app (Kconfig split, vector-base fragment exported, weak fallback) | **High** | 2026-12-17 |
 | [2026-05-22-improve-compile-kernel-at-o2.md](2026-05-22-improve-compile-kernel-at-o2.md) | Built vaios + NavHAL at `-O2` — flat 2–6× speedup; the prior "8–100× slower" result was an unfair `-O0`-vs-optimized comparison | Improvement | 2026-05-22 |
 | [2026-05-22-improve-scheduler-hot-path.md](2026-05-22-improve-scheduler-hot-path.md) | SysTick-driven wakeup (killed ~983 µs loop jitter); call-free, scan-free context switch with O(1) ready lists and `clz` priority pick | Improvement | 2026-05-22 |
 | [2026-05-22-improve-allocator-segregated-free-lists.md](2026-05-22-improve-allocator-segregated-free-lists.md) | O(1) `v_free` via a `prev` pointer, then segregated free lists for `v_malloc` — closed an ~11× small-malloc deficit | Improvement | 2026-05-22 |

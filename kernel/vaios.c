@@ -242,6 +242,8 @@ void v_init(vaios_init_config_t *cfg) {
         TICK_PERIOD_US);
   v_log(LOG_INFO, "[VAIOS INIT] console started with baudrate %d bps",
         CONSOLE_BAUDRATE);
+  /* v_port_mpu_init ran before the console existed; say now what it skipped. */
+  v_port_mpu_report();
 #endif
 }
 

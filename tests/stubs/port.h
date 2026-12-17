@@ -64,6 +64,7 @@ void v_port_trigger_pendsv(void);
 int v_port_ptr_is_ram(const void *p);
 int v_port_user_region(uintptr_t a, int write, uintptr_t *end);
 void v_port_mpu_init(void);
+static inline void v_port_mpu_report(void) {}
 void v_port_hw_cpu_idle(void);
 uint32_t v_port_hw_active_irq_priority(uint32_t *vectactive_out);
 int v_port_hw_in_isr(void);

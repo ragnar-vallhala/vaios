@@ -1,0 +1,13 @@
+# The app's own feature switches, merged into vaios's .config after NavHAL's.
+menu "Consumer app"
+
+config CONSUMER_APP_TICKS
+	int "Ticks between heartbeats"
+	default 100
+
+config CONSUMER_APP_HEARTBEAT
+	bool "Blink the heartbeat"
+	default y
+	depends on VAIOS_MODULE_PERF
+
+endmenu

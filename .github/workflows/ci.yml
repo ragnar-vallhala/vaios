@@ -49,6 +49,53 @@ jobs:
       - name: Host coverage
         run: bash tools/coverage.sh --min-lines 70
 
+  no-room-refs:
+    name: No todo/room numbers
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # Todo and room message numbers mean nothing outside the room. Fails if
+      # the PR's added lines or commit messages carry one.
+      - name: Check added lines and commit messages
+        run: |
+          bash tools/check_no_room_refs.sh \
+            "${{ github.event.pull_request.base.sha }}" \
+            "${{ github.event.pull_request.head.sha }}"
+
+  consumer-app:
+    name: Consumer app builds against this checkout
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The fixture builds the real HAL (NAVHAL=ON), so the submodule is
+          # needed, as in the sitl job.
+          submodules: recursive
+
+      - name: Install toolchain and Kconfig
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+              gcc-arm-none-eabi libnewlib-arm-none-eabi \
+              cmake make python3 python3-pip
+          python3 -m pip install --break-system-packages kconfiglib
+
+      # A firmware project of its own (tests/consumer_app) that adds vaios as a
+      # subdirectory, merges its own Kconfig, and links its own executable with
+      # the board's linker script, as a nav app does. Configure and link only; it
+      # never runs. Covers VAIOS_APP_KCONFIG (empty, relative, absolute, a
+      # directory, a missing file) and __vaios_vector_base reaching an image whose
+      # script is not vaios's; the code before the fixes failed it with an EISDIR
+      # and an undefined reference.
+      - name: Build the consumer app
+        run: bash tests/consumer_app_test.sh "$PWD"
+
+      - name: Vector table address at the linker
+        run: sh tests/vector_base_link_test.sh "$PWD"
+
   sitl:
     name: On-target (Renode) tests
     runs-on: ubuntu-latest
@@ -117,3 +164,18 @@ jobs:
 
       - name: MMIO windows for unprivileged tasks in Renode
         run: bash tools/renode_mmio_user.sh
+
+      # The Renode runs configure NavHAL's Kconfig, which reads and rewrites
+      # config files. A tracked config (tests/configs/*.config, defconfig,
+      # navhal.config) or the submodule changing under us, or a stray
+      # .config.old, means a build wrote into the source tree. Fail so it is
+      # noticed in review instead of landing as a surprise diff.
+      - name: Tree is unchanged after the Renode runs
+        if: success()
+        run: |
+          git status --porcelain --untracked-files=all
+          if [ -n "$(git status --porcelain --untracked-files=all)" ]; then
+            echo "::error::a Renode step modified tracked files or left untracked ones (listed above)"
+            git diff --stat
+            exit 1
+          fi
